@@ -1,12 +1,13 @@
 /* Ma Cinémathèque : Service Worker (à placer à côté de index.html) */
-const SHELL='cine-shell-v2',IMG='cine-img-v2',FONT='cine-font-v1';
+const SHELL='cine-shell-v3',IMG='cine-img-v3',FONT='cine-font-v2';
 const KEEP=[SHELL,IMG,FONT];
+const PRECACHE=['./','./index.html','./app.css','./app.js','./extras.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png'];
 
 self.addEventListener('install',e=>{
   e.waitUntil((async()=>{
     const c=await caches.open(SHELL);
-    await Promise.all(['./','./index.html'].map(u=>c.add(u).catch(()=>{})));
-    self.skipWaiting();
+    await Promise.all(PRECACHE.map(u=>c.add(u).catch(()=>{})));
+    await self.skipWaiting();
   })());
 });
 self.addEventListener('activate',e=>{
@@ -28,7 +29,7 @@ async function cacheFirst(req,name,max){
     const res=await fetch(req);
     if(res&&(res.ok||res.type==='opaque')){c.put(req,res.clone());if(max)trim(c,max)}
     return res;
-  }catch{return hit||Response.error()}
+  }catch{return Response.error()}
 }
 async function staleWhileRevalidate(req,name){
   const c=await caches.open(name),hit=await c.match(req);
@@ -36,13 +37,14 @@ async function staleWhileRevalidate(req,name){
   return hit||(await net)||Response.error();
 }
 async function networkFirst(req){
-  const c=await caches.open(SHELL);
+  const c=await caches.open(SHELL),nav=req.mode==='navigate';
   try{
     const res=await fetch(req);
-    if(res&&res.ok)c.put(req,res.clone());
+    // Les navigations (y compris ?g=...) sont stockées sous une seule clé : pas de pollution du cache
+    if(res&&res.ok)c.put(nav?'./index.html':req,res.clone());
     return res;
   }catch{
-    const hit=await c.match(req,{ignoreSearch:true})||await c.match('./index.html')||await c.match('./');
+    const hit=await c.match(req,{ignoreSearch:true})||(nav?await c.match('./index.html')||await c.match('./'):null);
     return hit||Response.error();
   }
 }
@@ -55,8 +57,5 @@ self.addEventListener('fetch',e=>{
   if(u.hostname==='api.themoviedb.org'||u.hostname==='api.github.com'||u.hostname==='gist.githubusercontent.com')return;
   if(u.hostname==='image.tmdb.org'){e.respondWith(cacheFirst(req,IMG,700));return}
   if(u.hostname==='fonts.googleapis.com'||u.hostname==='fonts.gstatic.com'){e.respondWith(staleWhileRevalidate(req,FONT));return}
-  if(u.origin===location.origin){
-    if(req.mode==='navigate'){e.respondWith(networkFirst(req));return}
-    e.respondWith(networkFirst(req));
-  }
+  if(u.origin===location.origin)e.respondWith(networkFirst(req));
 });
