@@ -74,6 +74,7 @@ function obRender(){
   box.innerHTML=`<div class="onb">
     ${welcome?`<h2>Bienvenue 👋</h2><p>Ta bibliothèque est vide. Commence par l’une de ces options :</p>
       <div class="onb-row"><button type="button" class="bpr" data-act="add">➕ Ajouter un titre</button>
+      <button type="button" class="bsm" data-act="paste">📋 Coller une liste</button>
       <button type="button" class="bsm" data-act="ob-import">⇪ Importer Letterboxd / IMDb</button>
       <button type="button" class="bsm" data-act="ob-cloud">☁ Récupérer depuis GitHub</button></div>`:''}
     ${needKey?`<h3>🎬 Active les affiches et les fiches (gratuit)</h3>
@@ -156,6 +157,8 @@ async function wrImage(){
 function xact(a,id,el){
   switch(a){
     case'install':installApp();break;
+    case'paste':openPaste();break;
+    case'pl-go':plGo();break;
     case'ics':exportICS();break;
     case'wrapped':openWrapped();break;
     case'wr-img':wrImage();break;
@@ -192,4 +195,63 @@ function xrender(){obRender();if(selMode)selBar()}
     if(e.key==='Enter'&&e.target.id==='obKey'){e.preventDefault();obKey()}
     if(e.key==='Escape'&&selMode&&!document.querySelector('.mo.open,.sco.open')&&!['INPUT','SELECT'].includes(e.target.tagName))selStop();
   });
+})();
+
+/* ---------- Coller une liste ---------- */
+const PL_SKIP=/^(STANDALONES?|FRANCHISES?|MOVIES|FILMS|S[ÉE]RIES)$/;
+function plParse(text,useCat){
+  const rows=[];let cat='';
+  text.split(/\r?\n/).forEach(raw=>{
+    let s=raw.replace(/\u00a0/g,' ').trim();if(!s)return;
+    let done=false;const m=s.match(/^\[\s*([^\]\s]?)\s*\]\s*/);
+    if(m){done=/^[vVxX✓✔]$/.test(m[1]);s=s.slice(m[0].length)}
+    s=s.replace(/^(?:[-•*]|\d+[.)])\s+/,'');
+    const head=s.replace(/^[^\p{L}\p{N}]+/u,'').trim();
+    if(!m&&head&&!/\d{4}/.test(head)&&head===head.toUpperCase()&&/\p{L}{2}/u.test(head)){          // ligne de section
+      const h=head.replace(/:$/,'');
+      if(!/:$/.test(head)&&!PL_SKIP.test(h))cat=h.length<=3?h:h[0]+h.slice(1).toLowerCase();
+      return;
+    }
+    let year=0;const y=s.match(/\(+\s*(\d{4})[^)]*\)+\s*$/);
+    if(y){year=+y[1];s=s.slice(0,y.index)}else s=s.replace(/\((?:TBD|\?+)\)\s*$/i,'');
+    s=s.replace(/\(\d+x\)/gi,'').replace(/\s+(?:season|saison)\s+\d+\s*$/i,'').replace(/\s+/g,' ').replace(/[:\s]+$/,'').trim();
+    if(s)rows.push({title:s.slice(0,200),year,done,category:useCat?cat:''});
+  });
+  return rows;
+}
+function plPlan(){
+  const type=$('plType').value,list=type==='films'?films:series,rows=plParse($('plText').value,$('plCat').checked),add=[];let dup=0;
+  rows.forEach(r=>{const probe={title:r.title,year:r.year,tmdbId:null};
+    if(list.some(x=>sameItem(x,probe))||add.some(x=>sameItem(x,probe)))dup++;else add.push(r)});
+  return{type,rows,add,dup};
+}
+function plPreview(){
+  const p=plPlan(),vus=p.add.filter(r=>r.done).length;
+  $('plInfo').textContent=p.rows.length?`${p.rows.length} titre${p.rows.length>1?'s':''} détecté${p.rows.length>1?'s':''} · ${p.add.length} à ajouter · ${p.dup} déjà présent${p.dup>1?'s':''} ou en double`+(vus?` · ${vus} marqué${vus>1?'s':''} comme ${p.type==='films'?'vu':'terminé'}${vus>1?'s':''} ([v])`:''):'Colle une liste : un titre par ligne, année facultative, par exemple « Inception (2010) ».';
+}
+function openPaste(){
+  $('plType').value=tab==='series'?'series':'films';$('plText').value='';plPreview();openM('mPL');setTimeout(()=>$('plText').focus(),50);
+}
+function plGo(){
+  const p=plPlan();if(!p.add.length){toast(p.rows.length?'Tout est déjà dans ta bibliothèque':'Rien à ajouter','warn');return}
+  const list=p.type==='films'?films:series,t0=Date.now();
+  p.add.forEach((r,i)=>{
+    const base={id:uid(),title:r.title,year:r.year,category:r.category,addedAt:t0+i,updatedAt:nowT()};
+    const it=normItem(p.type==='films'?{...base,watched:r.done,watchedAt:0}:{...base,status:r.done?'Terminée':'À commencer'},p.type);
+    if(it)list.push(it);
+  });
+  save();closeM('mPL');
+  const msg=`${p.add.length} ajouté${p.add.length>1?'s':''}${p.dup?`, ${p.dup} doublon${p.dup>1?'s':''} ignoré${p.dup>1?'s':''}`:''}`;
+  if(hasKey())toast(msg,'ok',{label:'Compléter via TMDB',ms:12000,fn:()=>{openSettings();enrichAll()}});else toast(msg+' · ajoute une clé TMDB pour les affiches');
+}
+(function(){
+  const m=document.createElement('div');m.id='mPL';m.className='mo';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-label','Coller une liste');
+  m.innerHTML='<div class="mb lg"><div class="mhd"><span class="mtit">📋 Coller une liste</span><button class="mcls" data-close="mPL" aria-label="Fermer">×</button></div>'
+   +'<div class="mf"><label for="plType">Type</label><select id="plType" class="gi"><option value="films">Films</option><option value="series">Séries</option></select></div>'
+   +'<div class="mf"><label for="plText">Ta liste</label><textarea id="plText" class="gi pl-ta" placeholder="Inception (2010)&#10;[v] Loki (2021 - 2023)&#10;Dune"></textarea></div>'
+   +'<label class="pl-chk"><input type="checkbox" id="plCat" checked> Utiliser les titres de section (LIVE ACTION, DRAME…) comme catégorie</label>'
+   +'<p id="plInfo" class="rd-empty" aria-live="polite"></p>'
+   +'<div class="mact"><button type="button" class="bcl" data-close="mPL">Fermer</button><button type="button" class="bpr" data-act="pl-go">Ajouter à ma bibliothèque</button></div></div>';
+  document.body.appendChild(m);
+  const d=debounce(plPreview,150);['plText','plType','plCat'].forEach(i=>$(i).addEventListener(i==='plText'?'input':'change',d));
 })();

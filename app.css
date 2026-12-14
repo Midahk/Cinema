@@ -480,3 +480,6 @@ body.selmode .cact,body.selmode .lact{display:none!important}
 body.selmode .fab{display:none}
 [data-sel="1"]{outline:2px solid var(--c);outline-offset:-2px;position:relative}
 [data-sel="1"]::after{content:'✓';position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;background:var(--c);color:#05050F;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;z-index:5}
+
+.pl-ta{width:100%;min-height:210px;resize:vertical;font-family:inherit;line-height:1.5}
+.pl-chk{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--t2);margin:6px 0}
