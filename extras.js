@@ -200,7 +200,7 @@ function xrender(){obRender();if(selMode)selBar()}
 /* ---------- Coller une liste ---------- */
 const PL_SKIP=/^(STANDALONES?|FRANCHISES?|MOVIES|FILMS|S[ÉE]RIES)$/;
 function plParse(text,useCat){
-  const rows=[];let cat='';
+  const rows=[];let cat='',sect='';
   text.split(/\r?\n/).forEach(raw=>{
     let s=raw.replace(/\u00a0/g,' ').trim();if(!s)return;
     let done=false;const m=s.match(/^\[\s*([^\]\s]?)\s*\]\s*/);
@@ -209,40 +209,68 @@ function plParse(text,useCat){
     const head=s.replace(/^[^\p{L}\p{N}]+/u,'').trim();
     if(!m&&head&&!/\d{4}/.test(head)&&head===head.toUpperCase()&&/\p{L}{2}/u.test(head)){          // ligne de section
       const h=head.replace(/:$/,'');
-      if(!/:$/.test(head)&&!PL_SKIP.test(h))cat=h.length<=3?h:h[0]+h.slice(1).toLowerCase();
+      if(!/:$/.test(head)&&!PL_SKIP.test(h)){cat=h.length<=3?h:h[0]+h.slice(1).toLowerCase();sect=h}
       return;
     }
     let year=0;const y=s.match(/\(+\s*(\d{4})[^)]*\)+\s*$/);
     if(y){year=+y[1];s=s.slice(0,y.index)}else s=s.replace(/\((?:TBD|\?+)\)\s*$/i,'');
     s=s.replace(/\(\d+x\)/gi,'').replace(/\s+(?:season|saison)\s+\d+\s*$/i,'').replace(/\s+/g,' ').replace(/[:\s]+$/,'').trim();
-    if(s)rows.push({title:s.slice(0,200),year,done,category:useCat?cat:''});
+    if(s)rows.push({title:s.slice(0,200),year,done,sect,category:useCat?cat:''});
   });
   return rows;
 }
+/* Franchises : [nom, motif sur le titre normalisé]. Une franchise de 3 films (années distinctes) ou plus devient une catégorie, le reste va dans « Standalone » */
+const PL_FR=[['James Bond','james bond|casino royale|goldfinger|espion qui m|goldeneye|skyfall|spectre|no time to die'],['Le Parrain','parrain'],['Rocky','^rocky'],
+['Star Wars','^episode [ivx]+|rogue one|solo ?: a star wars'],['Mad Max','mad max|furiosa'],['Alien','^aliens?\\b(?!\\s+vs)|prometheus'],['Indiana Jones','indiana jones|aventuriers de l.arche'],
+['Rambo','first blood|rambo'],['Terminator','terminator'],['Retour vers le futur','retour vers le futur'],['Die Hard','die hard'],['Predator','^predators?\\b|^the predator|^prey'],
+['Jurassic Park / World','jurassic|lost world'],['Jumanji','jumanji|zathura'],['Bad Boys','bad boys'],['Mortal Kombat','mortal kombat'],['Mission: Impossible','mission.? ?impossible'],
+['Men in Black','men in black'],['Rush Hour','rush hour'],['Matrix','matrix'],['La Momie','^la momie|retour de la momie'],['Astérix','asterix'],['Le Seigneur des anneaux','seigneur des anneaux'],
+['Le Hobbit','hobbit'],['Harry Potter','harry potter'],['Fast & Furious','fast and furious|2 fast 2 furious|fast & furious'],['Le Transporteur','transporteur'],['Kill Bill','kill bill'],
+['Pirates des Caraïbes','pirates des caraibes'],['Godzilla & Kong','godzilla|kong'],['Transformers','transformers|bumblebee'],['Ip Man','ip man'],['Star Trek','star trek'],['Avatar','^avatar'],
+['La Planète des singes','planete des singes'],['Kingsman','kingsman|argylle'],['John Wick','john wick|ballerina'],['Creed','creed'],['Le Roi Lion','roi lion|mufasa'],['Toy Story','toy story|lightyear'],
+['Shrek','shrek'],['L’Âge de glace','age de glace'],['Madagascar','madagascar'],['Cars','^cars\\b'],['Kung Fu Panda','kung fu panda'],['Dragons','^dragons'],['Moi, Moche et Méchant','moche et mechant'],
+['Les Minions','minions'],['Hôtel Transylvanie','transylvanie'],['Les Trolls','trolls'],['Sonic','^sonic'],['Angry Birds','^angry birds'],['Aladdin','aladdin|retour de jafar']].map(([n,p])=>[n,new RegExp(p)]);
+const PL_SECT={GHIBLI:'Ghibli',DC:'DC Animation'};
+function plFranchises(rows){
+  const g=new Map();
+  rows.forEach(r=>{const t=norm(r.title),h=PL_FR.find(([,re])=>re.test(t));r.fr=h?h[0]:PL_SECT[r.sect]||'';
+    if(r.fr){if(!g.has(r.fr))g.set(r.fr,new Set());const m=t.match(/\b(\d+|ii|iii|iv)\s*$/);g.get(r.fr).add((r.year||t)+'|'+(m?({ii:'2',iii:'3',iv:'4'}[m[1]]||m[1]):''))}});
+  rows.forEach(r=>{r.category=r.fr&&g.get(r.fr).size>=3?r.fr:'Standalone'});
+}
 function plPlan(){
-  const type=$('plType').value,list=type==='films'?films:series,rows=plParse($('plText').value,$('plCat').checked),add=[];let dup=0;
-  rows.forEach(r=>{const probe={title:r.title,year:r.year,tmdbId:null};
-    if(list.some(x=>sameItem(x,probe))||add.some(x=>sameItem(x,probe)))dup++;else add.push(r)});
-  return{type,rows,add,dup};
+  const type=$('plType').value,list=type==='films'?films:series,rows=plParse($('plText').value,$('plCat').checked),add=[],upd=[];let dup=0;
+  rows.forEach(r=>{
+    const probe={title:r.title,year:r.year,tmdbId:null};
+    if(add.some(x=>sameItem(x,probe))||upd.some(u=>sameItem(u.row,probe))){dup++;return}   // doublon dans la liste collée
+    const ex=list.find(x=>sameItem(x,probe));
+    if(ex){dup++;upd.push({it:ex,row:r})}else add.push(r);                                  // déjà dans la bibliothèque
+  });
+  if(type==='films'&&$('plFr').checked)plFranchises([...add,...upd.map(u=>u.row)]);
+  return{type,rows,add,upd,dup};
 }
 function plPreview(){
-  const p=plPlan(),vus=p.add.filter(r=>r.done).length;
-  $('plInfo').textContent=p.rows.length?`${p.rows.length} titre${p.rows.length>1?'s':''} détecté${p.rows.length>1?'s':''} · ${p.add.length} à ajouter · ${p.dup} déjà présent${p.dup>1?'s':''} ou en double`+(vus?` · ${vus} marqué${vus>1?'s':''} comme ${p.type==='films'?'vu':'terminé'}${vus>1?'s':''} ([v])`:''):'Colle une liste : un titre par ligne, année facultative, par exemple « Inception (2010) ».';
+  const p=plPlan(),vus=p.add.filter(r=>r.done).length,nu=$('plUp').checked?p.upd.filter(u=>u.row.category&&u.it.category!==u.row.category).length:0;
+  const gs=new Map();p.add.forEach(r=>{if(r.category)gs.set(r.category,(gs.get(r.category)||0)+1)});
+  const grp=p.type==='films'&&$('plFr').checked&&gs.size?` · ${gs.size} catégories : `+[...gs].sort((a,b)=>b[1]-a[1]).slice(0,8).map(([k,v])=>`${k} ${v}`).join(', ')+(gs.size>8?'…':''):'';
+  $('plInfo').textContent=p.rows.length?`${p.rows.length} titre${p.rows.length>1?'s':''} détecté${p.rows.length>1?'s':''} · ${p.add.length} à ajouter · ${p.dup} déjà présent${p.dup>1?'s':''} ou en double`+grp+(nu?` · ${nu} existant${nu>1?'s':''} à reclasser`:'')+(vus?` · ${vus} marqué${vus>1?'s':''} comme ${p.type==='films'?'vu':'terminé'}${vus>1?'s':''} ([v])`:''):'Colle une liste : un titre par ligne, année facultative, par exemple « Inception (2010) ».';
 }
 function openPaste(){
-  $('plType').value=tab==='series'?'series':'films';$('plText').value='';plPreview();openM('mPL');setTimeout(()=>$('plText').focus(),50);
+  $('plType').value=tab==='series'?'series':'films';$('plFr').checked=$('plType').value==='films';$('plText').value='';plPreview();openM('mPL');setTimeout(()=>$('plText').focus(),50);
 }
 function plGo(){
-  const p=plPlan();if(!p.add.length){toast(p.rows.length?'Tout est déjà dans ta bibliothèque':'Rien à ajouter','warn');return}
+  const p=plPlan(),ups=$('plUp').checked?p.upd.filter(u=>u.row.category&&u.it.category!==u.row.category):[];
+  if(!p.add.length&&!ups.length){toast(p.rows.length?'Rien à ajouter ni à mettre à jour':'Rien à ajouter','warn');return}
   const list=p.type==='films'?films:series,t0=Date.now();
   p.add.forEach((r,i)=>{
     const base={id:uid(),title:r.title,year:r.year,category:r.category,addedAt:t0+i,updatedAt:nowT()};
     const it=normItem(p.type==='films'?{...base,watched:r.done,watchedAt:0}:{...base,status:r.done?'Terminée':'À commencer'},p.type);
     if(it)list.push(it);
   });
+  ups.forEach(u=>{u.it.category=u.row.category.slice(0,40);touch(u.it)});   // seule la catégorie change
   save();closeM('mPL');
-  const msg=`${p.add.length} ajouté${p.add.length>1?'s':''}${p.dup?`, ${p.dup} doublon${p.dup>1?'s':''} ignoré${p.dup>1?'s':''}`:''}`;
-  if(hasKey())toast(msg,'ok',{label:'Compléter via TMDB',ms:12000,fn:()=>{openSettings();enrichAll()}});else toast(msg+' · ajoute une clé TMDB pour les affiches');
+  const s=n=>n>1?'s':'',rest=p.dup-ups.length;
+  const msg=[p.add.length&&`${p.add.length} ajouté${s(p.add.length)}`,ups.length&&`${ups.length} reclassé${s(ups.length)}`,rest>0&&`${rest} doublon${s(rest)} ignoré${s(rest)}`].filter(Boolean).join(', ');
+  if(p.add.length&&hasKey())toast(msg,'ok',{label:'Compléter via TMDB',ms:12000,fn:()=>{openSettings();enrichAll()}});else toast(msg+(p.add.length&&!hasKey()?' · ajoute une clé TMDB pour les affiches':''));
 }
 (function(){
   const m=document.createElement('div');m.id='mPL';m.className='mo';m.setAttribute('role','dialog');m.setAttribute('aria-modal','true');m.setAttribute('aria-label','Coller une liste');
@@ -250,8 +278,11 @@ function plGo(){
    +'<div class="mf"><label for="plType">Type</label><select id="plType" class="gi"><option value="films">Films</option><option value="series">Séries</option></select></div>'
    +'<div class="mf"><label for="plText">Ta liste</label><textarea id="plText" class="gi pl-ta" placeholder="Inception (2010)&#10;[v] Loki (2021 - 2023)&#10;Dune"></textarea></div>'
    +'<label class="pl-chk"><input type="checkbox" id="plCat" checked> Utiliser les titres de section (LIVE ACTION, DRAME…) comme catégorie</label>'
+   +'<label class="pl-chk"><input type="checkbox" id="plFr" checked> Films : une catégorie par franchise (3 films ou plus), le reste en « Standalone »</label>'
+   +'<label class="pl-chk"><input type="checkbox" id="plUp"> Mettre à jour la catégorie des titres déjà présents (notes, statut et commentaires intacts)</label>'
    +'<p id="plInfo" class="rd-empty" aria-live="polite"></p>'
    +'<div class="mact"><button type="button" class="bcl" data-close="mPL">Fermer</button><button type="button" class="bpr" data-act="pl-go">Ajouter à ma bibliothèque</button></div></div>';
   document.body.appendChild(m);
-  const d=debounce(plPreview,150);['plText','plType','plCat'].forEach(i=>$(i).addEventListener(i==='plText'?'input':'change',d));
+  $('plType').addEventListener('change',()=>{$('plFr').checked=$('plType').value==='films'});
+  const d=debounce(plPreview,150);['plText','plType','plCat','plFr','plUp'].forEach(i=>$(i).addEventListener(i==='plText'?'input':'change',d));
 })();
