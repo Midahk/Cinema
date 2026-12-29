@@ -229,13 +229,29 @@ const PL_FR=[['James Bond','james bond|casino royale|goldfinger|espion qui m|gol
 ['Pirates des Caraïbes','pirates des caraibes'],['Godzilla & Kong','godzilla|kong'],['Transformers','transformers|bumblebee'],['Ip Man','ip man'],['Star Trek','star trek'],['Avatar','^avatar'],
 ['La Planète des singes','planete des singes'],['Kingsman','kingsman|argylle'],['John Wick','john wick|ballerina'],['Creed','creed'],['Le Roi Lion','roi lion|mufasa'],['Toy Story','toy story|lightyear'],
 ['Shrek','shrek'],['L’Âge de glace','age de glace'],['Madagascar','madagascar'],['Cars','^cars\\b'],['Kung Fu Panda','kung fu panda'],['Dragons','^dragons'],['Moi, Moche et Méchant','moche et mechant'],
-['Les Minions','minions'],['Hôtel Transylvanie','transylvanie'],['Les Trolls','trolls'],['Sonic','^sonic'],['Angry Birds','^angry birds'],['Aladdin','aladdin|retour de jafar']].map(([n,p])=>[n,new RegExp(p)]);
-const PL_SECT={GHIBLI:'Ghibli',DC:'DC Animation'};
+['Les Minions','minions'],['Hôtel Transylvanie','transylvanie'],['Les Trolls','trolls'],['Dune','^dune'],['Sonic','^sonic'],['Angry Birds','^angry birds'],['Aladdin','aladdin|retour de jafar']].map(([n,p])=>[n,new RegExp(p)]);
+/* Studios d'animation (motifs sur le titre normalisé). Appliqués hors section « LIVE ACTION » ; GHIBLI et DC sont reconnus par leur section. Premier motif gagnant. */
+const PL_ST=[['DreamWorks','monstres contre aliens|route d.eldorado|cinq legendes|^turbo|croods|chat potte|robot sauvage|shrek|madagascar|kung fu panda|^dragons|megamind|trolls|baby boss|bad guys'],
+['Pixar','toy story|lightyear|monstres|monsters academy|nemo|dory|indestructibles|ratatouille|wall.e|la.haut|rebelle|vice.versa|arlo|^coco|^en avant|^soul|^luca|^elio|elementaire|hoppers|1001 pattes|^cars\\b'],
+['Disney','blanche.neige|pinocchio|fantasia|dumbo|bambi|cendrillon|alice au pays|peter pan|belle au bois|livre de la jungle|aristochats|robin des bois|bernard et bianca|rox et rouky|taram|^basil|petite sirene|belle et la bete|aladdin|retour de jafar|roi lion|pocahontas|bossu de notre|hercule|mulan|kuzco|^lilo|^volt|princesse et la grenouille|raiponce|nouveaux heros|zootop|raya|encanto|^wish|reine des neiges|mondes de ralph|ralph 2|^moana'],
+['Illumination','moche et mechant|minions|tous en scene|super mario'],['Sony Pictures Animation','mitchell contre|hotel transylvanie|angry birds|kpop demon|spider.verse|new generation'],
+['Blue Sky','age de glace'],['Studios Idéfix','asterix'],['Ashi Productions','^vampire hunter d$'],['Madhouse','bloodlust|perfect blue'],['Mushi Production','astro boy'],['TMS Entertainment','^akira'],
+['Production I.G','ghost in the shell'],['Industrial Light & Magic','^rango'],['Locus Creative Studios','red shoes'],['Skydance Animation','^luck'],['Netflix Animation','monstre des mers'],
+['DNEG Animation','nimona'],['Laika','wildwood'],['CoMix Wave Films','your name'],['Kyoto Animation','silent voice']].map(([n,p])=>[n,new RegExp(p)]);
 function plFranchises(rows){
-  const g=new Map();
-  rows.forEach(r=>{const t=norm(r.title),h=PL_FR.find(([,re])=>re.test(t));r.fr=h?h[0]:PL_SECT[r.sect]||'';
-    if(r.fr){if(!g.has(r.fr))g.set(r.fr,new Set());const m=t.match(/\b(\d+|ii|iii|iv)\s*$/);g.get(r.fr).add((r.year||t)+'|'+(m?({ii:'2',iii:'3',iv:'4'}[m[1]]||m[1]):''))}});
-  rows.forEach(r=>{r.category=r.fr&&g.get(r.fr).size>=3?r.fr:'Standalone'});
+  const g=new Map(),sc=new Map();
+  rows.forEach(r=>{
+    const t=norm(r.title);r.studio='';r.fr='';
+    if(r.sect==='GHIBLI')r.studio='Studio Ghibli';else if(r.sect==='DC')r.studio='Warner Bros. Animation';
+    else if(r.sect!=='LIVE ACTION'){const s=PL_ST.find(([,re])=>re.test(t));if(s)r.studio=s[0]}
+    if(r.studio){sc.set(r.studio,(sc.get(r.studio)||0)+1);return}    // animation : catégorie = studio
+    const h=PL_FR.find(([,re])=>re.test(t));r.fr=h?h[0]:'';
+    if(r.fr){if(!g.has(r.fr))g.set(r.fr,new Set());const m=t.match(/\b(\d+|ii|iii|iv)\s*$/);g.get(r.fr).add((r.year||t)+'|'+(m?({ii:'2',iii:'3',iv:'4'}[m[1]]||m[1]):''))}
+  });
+  // un studio représenté par un seul film (dans la liste et dans la bibliothèque, hors titres déjà dans la liste) reste en « Standalone »
+  const inRows=f=>rows.some(r=>sameItem(f,{title:r.title,year:r.year,tmdbId:null})),have={};
+  [...sc.keys()].forEach(s=>{have[s]=sc.get(s)+films.filter(f=>f.category===s&&!inRows(f)).length});
+  rows.forEach(r=>{r.category=r.studio?(have[r.studio]>=2?r.studio:'Standalone'):(r.fr&&g.get(r.fr).size>=3?r.fr:'Standalone')});
 }
 function plPlan(){
   const type=$('plType').value,list=type==='films'?films:series,rows=plParse($('plText').value,$('plCat').checked),add=[],upd=[];let dup=0;
@@ -278,7 +294,7 @@ function plGo(){
    +'<div class="mf"><label for="plType">Type</label><select id="plType" class="gi"><option value="films">Films</option><option value="series">Séries</option></select></div>'
    +'<div class="mf"><label for="plText">Ta liste</label><textarea id="plText" class="gi pl-ta" placeholder="Inception (2010)&#10;[v] Loki (2021 - 2023)&#10;Dune"></textarea></div>'
    +'<label class="pl-chk"><input type="checkbox" id="plCat" checked> Utiliser les titres de section (LIVE ACTION, DRAME…) comme catégorie</label>'
-   +'<label class="pl-chk"><input type="checkbox" id="plFr" checked> Films : une catégorie par franchise (3 films ou plus), le reste en « Standalone »</label>'
+   +'<label class="pl-chk"><input type="checkbox" id="plFr" checked> Films : animation classée par studio (2 films ou plus), les autres par franchise (3 films ou plus), le reste en « Standalone »</label>'
    +'<label class="pl-chk"><input type="checkbox" id="plUp"> Mettre à jour la catégorie des titres déjà présents (notes, statut et commentaires intacts)</label>'
    +'<p id="plInfo" class="rd-empty" aria-live="polite"></p>'
    +'<div class="mact"><button type="button" class="bcl" data-close="mPL">Fermer</button><button type="button" class="bpr" data-act="pl-go">Ajouter à ma bibliothèque</button></div></div>';
